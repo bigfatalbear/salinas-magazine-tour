@@ -95,97 +95,138 @@ function sortOpportunities(list: ServiceOpportunity[]) {
   )
 }
 
-export async function fetchEditions(): Promise<Edition[]> {
-  if (supabase) {
-    const { data, error } = await supabase
-      .from('editions')
-      .select('*')
-      .eq('is_published', true)
-      .order('edition_number', { ascending: false })
-    if (error) throw new Error(error.message)
-    return sortEditions((data ?? []) as Edition[])
+const REMOTE_TIMEOUT_MS = 8000
+
+// Public reads must never break the page: if Supabase is paused,
+// unreachable or too slow, fall back to the local seed database.
+async function withSeedFallback<T>(
+  remote: () => Promise<T>,
+  local: () => T,
+): Promise<T> {
+  if (!supabase) return local()
+  try {
+    return await Promise.race([
+      remote(),
+      new Promise<never>((_, reject) =>
+        setTimeout(() => reject(new Error('Supabase timeout')), REMOTE_TIMEOUT_MS),
+      ),
+    ])
+  } catch {
+    return local()
   }
-  return sortEditions(loadLocal().editions.filter((edition) => edition.is_published))
+}
+
+export async function fetchEditions(): Promise<Edition[]> {
+  return withSeedFallback(
+    async () => {
+      const { data, error } = await requireSupabase()
+        .from('editions')
+        .select('*')
+        .eq('is_published', true)
+        .order('edition_number', { ascending: false })
+      if (error) throw new Error(error.message)
+      return sortEditions((data ?? []) as Edition[])
+    },
+    () => sortEditions(loadLocal().editions.filter((edition) => edition.is_published)),
+  )
 }
 
 export async function fetchAllEditions(): Promise<Edition[]> {
-  if (supabase) {
-    const { data, error } = await supabase
-      .from('editions')
-      .select('*')
-      .order('edition_number', { ascending: false })
-    if (error) throw new Error(error.message)
-    return sortEditions((data ?? []) as Edition[])
-  }
-  return sortEditions(loadLocal().editions)
+  return withSeedFallback(
+    async () => {
+      const { data, error } = await requireSupabase()
+        .from('editions')
+        .select('*')
+        .order('edition_number', { ascending: false })
+      if (error) throw new Error(error.message)
+      return sortEditions((data ?? []) as Edition[])
+    },
+    () => sortEditions(loadLocal().editions),
+  )
 }
 
 export async function fetchArticles(): Promise<Article[]> {
-  if (supabase) {
-    const { data, error } = await supabase
-      .from('articles')
-      .select('*')
-      .order('is_featured', { ascending: false })
-      .order('title')
-    if (error) throw new Error(error.message)
-    return sortArticles((data ?? []) as Article[])
-  }
-  return sortArticles(loadLocal().articles)
+  return withSeedFallback(
+    async () => {
+      const { data, error } = await requireSupabase()
+        .from('articles')
+        .select('*')
+        .order('is_featured', { ascending: false })
+        .order('title')
+      if (error) throw new Error(error.message)
+      return sortArticles((data ?? []) as Article[])
+    },
+    () => sortArticles(loadLocal().articles),
+  )
 }
 
 export async function fetchMerchants(): Promise<Merchant[]> {
-  if (supabase) {
-    const { data, error } = await supabase.from('merchants').select('*').order('name')
-    if (error) throw new Error(error.message)
-    return sortMerchants((data ?? []) as Merchant[])
-  }
-  return sortMerchants(loadLocal().merchants)
+  return withSeedFallback(
+    async () => {
+      const { data, error } = await requireSupabase()
+        .from('merchants')
+        .select('*')
+        .order('name')
+      if (error) throw new Error(error.message)
+      return sortMerchants((data ?? []) as Merchant[])
+    },
+    () => sortMerchants(loadLocal().merchants),
+  )
 }
 
 export async function fetchTourismSpots(): Promise<TourismSpot[]> {
-  if (supabase) {
-    const { data, error } = await supabase
-      .from('tourism_spots')
-      .select('*')
-      .order('title')
-    if (error) throw new Error(error.message)
-    return (data ?? []) as TourismSpot[]
-  }
-  return [...loadLocal().tourism_spots].sort((a, b) =>
-    a.title.localeCompare(b.title, 'pt-BR'),
+  return withSeedFallback(
+    async () => {
+      const { data, error } = await requireSupabase()
+        .from('tourism_spots')
+        .select('*')
+        .order('title')
+      if (error) throw new Error(error.message)
+      return (data ?? []) as TourismSpot[]
+    },
+    () =>
+      [...loadLocal().tourism_spots].sort((a, b) =>
+        a.title.localeCompare(b.title, 'pt-BR'),
+      ),
   )
 }
 
 export async function fetchOpportunities(
   includeClosed = false,
 ): Promise<ServiceOpportunity[]> {
-  if (supabase) {
-    let query = supabase
-      .from('service_opportunities')
-      .select('*')
-      .order('created_at', { ascending: false })
-    if (!includeClosed) query = query.eq('status', 'open')
-    const { data, error } = await query
-    if (error) throw new Error(error.message)
-    return sortOpportunities((data ?? []) as ServiceOpportunity[])
-  }
-  const list = loadLocal().service_opportunities
-  return sortOpportunities(
-    includeClosed ? list : list.filter((item) => item.status === 'open'),
+  return withSeedFallback(
+    async () => {
+      let query = requireSupabase()
+        .from('service_opportunities')
+        .select('*')
+        .order('created_at', { ascending: false })
+      if (!includeClosed) query = query.eq('status', 'open')
+      const { data, error } = await query
+      if (error) throw new Error(error.message)
+      return sortOpportunities((data ?? []) as ServiceOpportunity[])
+    },
+    () => {
+      const list = loadLocal().service_opportunities
+      return sortOpportunities(
+        includeClosed ? list : list.filter((item) => item.status === 'open'),
+      )
+    },
   )
 }
 
 export async function fetchSettings(): Promise<AppSettings> {
-  if (supabase) {
-    const { data, error } = await supabase
-      .from('app_settings')
-      .select('*')
-      .eq('id', 1)
-      .single()
-    if (error) throw new Error(error.message)
-    return data as AppSettings
-  }
-  return loadLocal().app_settings
+  return withSeedFallback(
+    async () => {
+      const { data, error } = await requireSupabase()
+        .from('app_settings')
+        .select('*')
+        .eq('id', 1)
+        .single()
+      if (error) throw new Error(error.message)
+      return data as AppSettings
+    },
+    () => loadLocal().app_settings,
+  )
 }
 
 export async function saveEdition(item: Edition): Promise<void> {
