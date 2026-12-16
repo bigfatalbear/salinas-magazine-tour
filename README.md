@@ -182,3 +182,17 @@ Consulte a página original de cada arquivo no Wikimedia Commons para verificar 
 Referências editoriais: Prefeitura de Salinas da Margarida, IBGE, Bahiatursa/Setur-BA e pesquisas públicas sobre o Recôncavo Baiano.
 
 Conteúdo, marca e desenvolvimento: Salinas Magazine Tour.
+
+## Conteúdo (sem Supabase nas leituras públicas)
+
+O conteúdo público vem de `public/data/content.json`, versionado neste
+repositório e servido pelo GitHub Pages: custo zero, sem conta externa e
+sem backend que pausa. Para atualizar matérias, comércio, turismo,
+oportunidades ou configurações, edite esse JSON, faça commit e redeploy
+(`npm run build` + publicação no `gh-pages`). Se o JSON falhar ao carregar,
+o site usa o seed embutido em `src/data/seed.ts` como reserva.
+
+O painel admin/escrita continua usando Supabase quando configurado
+(`VITE_SUPABASE_URL`/`VITE_SUPABASE_ANON_KEY`); sem Supabase, as edições
+do admin ficam só no navegador (localStorage) e não publicam para os
+visitantes — para publicar, atualize o `content.json` no repo.

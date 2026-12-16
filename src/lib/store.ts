@@ -95,138 +95,81 @@ function sortOpportunities(list: ServiceOpportunity[]) {
   )
 }
 
-const REMOTE_TIMEOUT_MS = 8000
+// Public reads use static data versioned in the repo
+// (public/data/content.json, served by GitHub Pages): zero cost,
+// no account, no pausing backend. To update content, edit that JSON
+// in the repo and redeploy. The bundled seed is the last-resort
+// fallback if the JSON cannot be loaded. Admin writes below still
+// use Supabase when configured, otherwise localStorage.
+let staticCache: Promise<LocalDatabase> | null = null
 
-// Public reads must never break the page: if Supabase is paused,
-// unreachable or too slow, fall back to the local seed database.
-async function withSeedFallback<T>(
-  remote: () => Promise<T>,
-  local: () => T,
-): Promise<T> {
-  if (!supabase) return local()
-  try {
-    return await Promise.race([
-      remote(),
-      new Promise<never>((_, reject) =>
-        setTimeout(() => reject(new Error('Supabase timeout')), REMOTE_TIMEOUT_MS),
-      ),
-    ])
-  } catch {
-    return local()
+function loadStatic(): Promise<LocalDatabase> {
+  if (!staticCache) {
+    staticCache = (async () => {
+      try {
+        const base = import.meta.env.BASE_URL || '/'
+        const res = await fetch(`${base}data/content.json`, { cache: 'no-cache' })
+        if (!res.ok) throw new Error(`content.json ${res.status}`)
+        const parsed = (await res.json()) as Partial<LocalDatabase>
+        const seed = cloneSeed()
+        return {
+          editions: parsed.editions ?? seed.editions,
+          articles: parsed.articles ?? seed.articles,
+          merchants: parsed.merchants ?? seed.merchants,
+          tourism_spots: parsed.tourism_spots ?? seed.tourism_spots,
+          service_opportunities:
+            parsed.service_opportunities ?? seed.service_opportunities,
+          app_settings: parsed.app_settings ?? seed.app_settings,
+        }
+      } catch {
+        return loadLocal()
+      }
+    })()
   }
+  return staticCache
 }
 
 export async function fetchEditions(): Promise<Edition[]> {
-  return withSeedFallback(
-    async () => {
-      const { data, error } = await requireSupabase()
-        .from('editions')
-        .select('*')
-        .eq('is_published', true)
-        .order('edition_number', { ascending: false })
-      if (error) throw new Error(error.message)
-      return sortEditions((data ?? []) as Edition[])
-    },
-    () => sortEditions(loadLocal().editions.filter((edition) => edition.is_published)),
-  )
+  const db = await loadStatic()
+  return sortEditions(db.editions.filter((edition) => edition.is_published))
 }
 
 export async function fetchAllEditions(): Promise<Edition[]> {
-  return withSeedFallback(
-    async () => {
-      const { data, error } = await requireSupabase()
-        .from('editions')
-        .select('*')
-        .order('edition_number', { ascending: false })
-      if (error) throw new Error(error.message)
-      return sortEditions((data ?? []) as Edition[])
-    },
-    () => sortEditions(loadLocal().editions),
-  )
+  const db = await loadStatic()
+  return sortEditions(db.editions)
 }
 
 export async function fetchArticles(): Promise<Article[]> {
-  return withSeedFallback(
-    async () => {
-      const { data, error } = await requireSupabase()
-        .from('articles')
-        .select('*')
-        .order('is_featured', { ascending: false })
-        .order('title')
-      if (error) throw new Error(error.message)
-      return sortArticles((data ?? []) as Article[])
-    },
-    () => sortArticles(loadLocal().articles),
-  )
+  const db = await loadStatic()
+  return sortArticles(db.articles)
 }
 
 export async function fetchMerchants(): Promise<Merchant[]> {
-  return withSeedFallback(
-    async () => {
-      const { data, error } = await requireSupabase()
-        .from('merchants')
-        .select('*')
-        .order('name')
-      if (error) throw new Error(error.message)
-      return sortMerchants((data ?? []) as Merchant[])
-    },
-    () => sortMerchants(loadLocal().merchants),
-  )
+  const db = await loadStatic()
+  return sortMerchants(db.merchants)
 }
 
 export async function fetchTourismSpots(): Promise<TourismSpot[]> {
-  return withSeedFallback(
-    async () => {
-      const { data, error } = await requireSupabase()
-        .from('tourism_spots')
-        .select('*')
-        .order('title')
-      if (error) throw new Error(error.message)
-      return (data ?? []) as TourismSpot[]
-    },
-    () =>
-      [...loadLocal().tourism_spots].sort((a, b) =>
-        a.title.localeCompare(b.title, 'pt-BR'),
-      ),
+  const db = await loadStatic()
+  return [...db.tourism_spots].sort((a, b) =>
+    a.title.localeCompare(b.title, 'pt-BR'),
   )
 }
 
 export async function fetchOpportunities(
   includeClosed = false,
 ): Promise<ServiceOpportunity[]> {
-  return withSeedFallback(
-    async () => {
-      let query = requireSupabase()
-        .from('service_opportunities')
-        .select('*')
-        .order('created_at', { ascending: false })
-      if (!includeClosed) query = query.eq('status', 'open')
-      const { data, error } = await query
-      if (error) throw new Error(error.message)
-      return sortOpportunities((data ?? []) as ServiceOpportunity[])
-    },
-    () => {
-      const list = loadLocal().service_opportunities
-      return sortOpportunities(
-        includeClosed ? list : list.filter((item) => item.status === 'open'),
-      )
-    },
+  const db = await loadStatic()
+  return sortOpportunities(
+    includeClosed
+      ? db.service_opportunities
+      : db.service_opportunities.filter((item) => item.status === 'open'),
   )
 }
 
 export async function fetchSettings(): Promise<AppSettings> {
-  return withSeedFallback(
-    async () => {
-      const { data, error } = await requireSupabase()
-        .from('app_settings')
-        .select('*')
-        .eq('id', 1)
-        .single()
-      if (error) throw new Error(error.message)
-      return data as AppSettings
-    },
-    () => loadLocal().app_settings,
-  )
+  const db = await loadStatic()
+  return db.app_settings
 }
 
 export async function saveEdition(item: Edition): Promise<void> {
